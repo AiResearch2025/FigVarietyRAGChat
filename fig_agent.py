@@ -1,10 +1,13 @@
-# === Fig Variety AI Agent (v4.0 - Direct Gemini SDK) ===
+# === Fig Variety AI Agent (v5.0 - LCEL Refactor) ===
 
 import os
 from enum import Enum, auto
 from langchain_community.vectorstores import FAISS
 from langchain_huggingface import HuggingFaceEmbeddings
-import google.generativeai as genai
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnablePassthrough
 from dotenv import load_dotenv
 
 # .env 파일에서 환경 변수를 로드합니다.
@@ -21,10 +24,10 @@ class QueryCategory(Enum):
 
 class FigAgent:
     """
-    사용자 질문을 분류하고 RAG 파이프라인을 관리하는 AI 에이전트 (Gemini SDK 직접 호출 버전)
+    사용자 질문을 분류하고 RAG 파이프라인을 관리하는 AI 에이전트 (LCEL 적용 버전)
     """
     def __init__(self, varieties_db_path="./vector_db", features_db_path="./features_db", model_name="intfloat/multilingual-e5-base"):
-        print("🤖 Fig Agent (Direct Gemini SDK)를 초기화하는 중입니다...")
+        print("🤖 Fig Agent (LCEL)를 초기화하는 중입니다...")
         
         self.embedding = HuggingFaceEmbeddings(model_name=model_name)
         
@@ -35,20 +38,46 @@ class FigAgent:
             print(f"DB 로드 실패: {e}")
             raise
 
-        # --- LLM 설정 (google-generativeai SDK 직접 사용) ---
+        # --- LLM 설정 (langchain-google-genai 사용) ---
         google_api_key = os.getenv("GEMINI_API_KEY")
         if not google_api_key:
             raise ValueError("GEMINI_API_KEY 환경 변수를 찾을 수 없습니다. .env 파일을 확인해주세요.")
         
-        genai.configure(api_key=google_api_key)
-        self.llm = genai.GenerativeModel(
-            'gemini-2.5-flash',
-            generation_config=genai.types.GenerationConfig(temperature=0.2)
-        ) 
+        self.llm = ChatGoogleGenerativeAI(
+            model="gemini-2.5-flash",
+            temperature=0.2,
+            google_api_key=google_api_key
+        )
 
-        # --- Retriever 설정 (LangChain 사용) ---
+        # --- Retriever 설정 ---
         self.retriever = self.features_db.as_retriever(search_kwargs={'k': 3})
         
+        # --- LCEL RAG Chain 정의 ---
+        prompt_template = """
+        당신은 무화과 품종 전문가입니다. 사용자의 질문에 대해 아래의 '검색된 정보'를 바탕으로 친절하고 명확하게 답변해주세요.
+        답변은 반드시 한국어로 작성해야 합니다. 정보가 부족하여 답변할 수 없는 경우, "정보가 부족하여 답변하기 어렵습니다."라고 솔직하게 말해주세요.
+        
+        [검색된 정보]
+        {context}
+        
+        [사용자 질문]
+        {query}
+        
+        [전문가 답변]
+        """
+        prompt = ChatPromptTemplate.from_template(prompt_template)
+        
+        # 문서 내용을 하나의 문자열로 포맷하는 함수
+        def format_docs(docs):
+            return "\n".join(doc.page_content for doc in docs)
+
+        self.rag_chain = (
+            {"context": self.retriever | format_docs, "query": RunnablePassthrough()}
+            | prompt
+            | self.llm
+            | StrOutputParser()
+        )
+
         # --- 별명 및 오타 처리 시스템 ---
         self.variety_aliases = {
             "Brunswick": ["brunswick", "브런즈윅"],
@@ -69,37 +98,14 @@ class FigAgent:
         print("✅ Agent 초기화 완료.")
 
     def _generate_rag_response(self, query: str) -> str:
-        """RAG 파이프라인을 수동으로 실행하여 답변을 생성합니다."""
-        print(f"  🔍 '{query}'에 대한 관련 문서 검색 중...")
-        docs = self.retriever.get_relevant_documents(query)
-
-        if not docs:
-            return "관련 정보를 찾지 못했습니다. 질문을 조금 더 구체적으로 해주시겠어요?"
-
-        # 검색된 문서 내용을 하나의 컨텍스트 문자열로 합칩니다.
-        context = "\n".join([doc.page_content for doc in docs])
-        
-        prompt_template = f"""
-        당신은 무화과 품종 전문가입니다. 사용자의 질문에 대해 아래의 '검색된 정보'를 바탕으로 친절하고 명확하게 답변해주세요.
-        답변은 반드시 한국어로 작성해야 합니다. 정보가 부족하여 답변할 수 없는 경우, "정보가 부족하여 답변하기 어렵습니다."라고 솔직하게 말해주세요.
-        
-        [검색된 정보]
-        {context}
-        
-        [사용자 질문]
-        {query}
-        
-        [전문가 답변]
-        """
-        
-        print("  🧠 LLM이 답변 생성 중...")
+        """LCEL RAG 체인을 실행하여 답변을 생성합니다."""
+        print(f"  🔍 '{query}'에 대한 RAG 체인 실행 중...")
         try:
-            response = self.llm.generate_content(prompt_template)
-            return response.text
+            response = self.rag_chain.invoke(query)
+            return response
         except Exception as e:
-            print(f"  ❗️ LLM 호출 중 오류 발생: {e}")
+            print(f"  ❗️ RAG 체인 실행 중 오류 발생: {e}")
             return "답변을 생성하는 중에 오류가 발생했습니다."
-
 
     def _extract_variety_from_query(self, query: str) -> tuple[str, str] | None:
         """질문에서 (매칭된 별명, 표준 품종명) 튜플을 추출합니다."""

@@ -4,6 +4,7 @@
 langchain-core
 langchain-community
 langchain-huggingface
+langchain-google-genai
 
 # Vector store
 faiss-cpu
