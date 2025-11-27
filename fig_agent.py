@@ -42,7 +42,7 @@ class FigAgent:
         
         genai.configure(api_key=google_api_key)
         self.llm = genai.GenerativeModel(
-            'gemini-1.5-flash',
+            'gemini-2.5-flash',
             generation_config=genai.types.GenerationConfig(temperature=0.2)
         ) 
 
