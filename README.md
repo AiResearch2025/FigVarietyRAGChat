@@ -51,11 +51,3 @@ python build_varieties_db.py
 ```bash
 python fig_client.py
 ```
-
-### 4. (선택) 에이전트 테스트
-
-미리 정의된 질문들로 에이전트의 응답을 빠르게 확인하고 싶다면 아래 명령어를 실행하세요.
-
-```bash
-python agent_test.py
-```
